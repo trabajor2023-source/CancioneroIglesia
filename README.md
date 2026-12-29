@@ -25,12 +25,15 @@ Aplicativo cancionero para iglesias, coros y ministerios de alabanza, desarrolla
   - **Importación** de respaldos `.zip` o `.json`.
 - **Catálogo inicial incluido**: 10 himnos y cantos litúrgicos tradicionales en dominio público listos desde el primer inicio.
 
-## APK compilado
+## Descargar APK
 
-El APK de depuración generado se encuentra en:
-```
-app/build/outputs/apk/debug/app-debug.apk
-```
+Puedes descargar **`CancioneroIglesia.apk`** (`1.4 MB`, Android 8.0+ / `minSdk 26`) directamente desde la sección **Releases** de este repositorio.
+
+Al instalarlo en tu celular, acepta la opción de **instalar apps desconocidas** (el APK está firmado con el certificado de depuración para instalación directa).
+
+Si compilas localmente:
+- APK compacto (R8): `app/build/outputs/apk/release/app-release.apk`
+- APK depuración: `app/build/outputs/apk/debug/app-debug.apk`
 
 ## Cómo compilar / abrir en Android Studio
 
@@ -38,5 +41,5 @@ app/build/outputs/apk/debug/app-debug.apk
 2. Espera a que sincronice Gradle y ejecuta en un emulador o dispositivo físico (`minSdk 26`, Android 8.0+).
 3. Desde línea de comandos:
    ```bash
-   gradle testDebugUnitTest assembleDebug
+   gradle testDebugUnitTest assembleDebug assembleRelease
    ```
