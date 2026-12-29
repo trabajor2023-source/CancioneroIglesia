@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="wine_primary">#7B2438</color>
+    <color name="wine_dark">#571625</color>
+    <color name="gold_accent">#D9A74A</color>
+    <color name="parchment_bg">#FAF7F2</color>
+</resources>
