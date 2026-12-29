@@ -27,7 +27,9 @@ Aplicativo cancionero para iglesias, coros y ministerios de alabanza, desarrolla
 
 ## Descargar APK
 
-Puedes descargar **`CancioneroIglesia.apk`** (`1.4 MB`, Android 8.0+ / `minSdk 26`) directamente desde la sección **Releases** de este repositorio.
+Puedes descargar **`CancioneroIglesia.apk`** (`1.4 MB`, Android 8.0+ / `minSdk 26`) directamente aquí:
+
+- [Descargar CancioneroIglesia.apk](https://github.com/trabajor2023-source/CancioneroIglesia/raw/main/releases/CancioneroIglesia.apk)
 
 Al instalarlo en tu celular, acepta la opción de **instalar apps desconocidas** (el APK está firmado con el certificado de depuración para instalación directa).
 
