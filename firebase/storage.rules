@@ -1,0 +1,22 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'ADMIN';
+    }
+
+    // Pistas de audio y partituras PDF:
+    // - Todos los usuarios logueados pueden escuchar/descargar.
+    // - Solo ADMIN puede subir, reemplazar o eliminar archivos.
+    match /songs/{songId}/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write, delete: if isAdmin();
+    }
+  }
+}

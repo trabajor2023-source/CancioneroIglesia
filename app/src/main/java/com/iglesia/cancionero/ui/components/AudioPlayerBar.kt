@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay5
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +60,7 @@ fun AudioPlayerBar(
     }
     val effectivePos = if (isThisTrackLoaded) playbackState.positionMs else 0L
     val isPlaying = isThisTrackLoaded && playbackState.isPlaying
+    val isPreparing = isThisTrackLoaded && playbackState.isPreparing
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -96,10 +98,10 @@ fun AudioPlayerBar(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (isThisTrackLoaded && playbackState.error != null) {
-                            playbackState.error
-                        } else {
-                            "${formatDuration(effectivePos)} / ${formatDuration(effectiveDuration)}"
+                        text = when {
+                            isThisTrackLoaded && playbackState.error != null -> playbackState.error
+                            isPreparing -> "Cargando pista desde internet…"
+                            else -> "Pista • ${formatDuration(effectivePos)} / ${formatDuration(effectiveDuration)}"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isThisTrackLoaded && playbackState.error != null) {
@@ -110,7 +112,6 @@ fun AudioPlayerBar(
                     )
                 }
 
-                // Speed control (0.75x / 1x / 1.25x)
                 TextButton(
                     onClick = onCycleSpeed,
                     modifier = Modifier.padding(end = 2.dp)
@@ -129,7 +130,7 @@ fun AudioPlayerBar(
                 IconButton(onClick = onToggleLoop) {
                     Icon(
                         imageVector = if (playbackState.isLooping) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        contentDescription = "Repetir audio",
+                        contentDescription = "Repetir pista",
                         tint = if (playbackState.isLooping) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -146,7 +147,7 @@ fun AudioPlayerBar(
             ) {
                 IconButton(
                     onClick = { onSeek((effectivePos - 5000L).coerceAtLeast(0L)) },
-                    enabled = isThisTrackLoaded
+                    enabled = isThisTrackLoaded && !isPreparing
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Replay5,
@@ -159,11 +160,11 @@ fun AudioPlayerBar(
                         (effectivePos.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
                     } else 0f,
                     onValueChange = { fraction ->
-                        if (isThisTrackLoaded && effectiveDuration > 0L) {
+                        if (isThisTrackLoaded && !isPreparing && effectiveDuration > 0L) {
                             onSeek((fraction * effectiveDuration).toLong())
                         }
                     },
-                    enabled = isThisTrackLoaded && effectiveDuration > 0L,
+                    enabled = isThisTrackLoaded && !isPreparing && effectiveDuration > 0L,
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary
@@ -173,6 +174,7 @@ fun AudioPlayerBar(
 
                 FilledIconButton(
                     onClick = onPlayPause,
+                    enabled = !isPreparing,
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -180,10 +182,18 @@ fun AudioPlayerBar(
                     ),
                     modifier = Modifier.size(44.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pausar" else "Reproducir"
-                    )
+                    if (isPreparing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Pausar" else "Reproducir pista"
+                        )
+                    }
                 }
             }
         }

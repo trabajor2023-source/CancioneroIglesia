@@ -1,0 +1,41 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN';
+    }
+
+    // Perfiles de usuario:
+    // - Cada usuario autenticado lee su propio perfil.
+    // - Al registrarse desde el app solo puede crearse con rol 'USER'.
+    // - Para volver ADMIN a alguien, se cambia el campo role a 'ADMIN' desde Firebase Console.
+    match /users/{userId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == 'USER';
+      allow update: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == resource.data.role;
+      allow delete: if false;
+    }
+
+    // Canciones: todos los usuarios logueados leen; solo ADMIN crea, edita o elimina.
+    match /songs/{songId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Repertorios: todos los usuarios logueados leen; solo ADMIN crea, edita o elimina.
+    match /playlists/{playlistId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+  }
+}

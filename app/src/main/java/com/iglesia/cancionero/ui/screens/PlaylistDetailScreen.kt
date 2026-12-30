@@ -58,14 +58,21 @@ import com.iglesia.cancionero.ui.viewmodel.CancioneroViewModel
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistDetailScreen(
-    playlistId: Long,
+    playlistId: String,
     viewModel: CancioneroViewModel,
     onBack: () -> Unit,
-    onOpenSong: (Long, Long) -> Unit
+    onOpenSong: (String, String) -> Unit
 ) {
-    val playlist by viewModel.observePlaylist(playlistId).collectAsState(initial = null)
-    val items by viewModel.observeSongsForPlaylist(playlistId).collectAsState(initial = emptyList())
+    val playlists by viewModel.playlists.collectAsState()
     val allSongs by viewModel.allSongs.collectAsState()
+    val profile by viewModel.userProfile.collectAsState()
+    val isAdmin = profile?.isAdmin == true
+
+    val playlist = playlists.firstOrNull { it.id == playlistId }
+    val songMap = remember(allSongs) { allSongs.associateBy { it.id } }
+    val items = remember(playlist, songMap) {
+        playlist?.songIds?.mapNotNull { songMap[it] }.orEmpty()
+    }
 
     var showAddSongDialog by remember { mutableStateOf(false) }
 
@@ -99,22 +106,24 @@ fun PlaylistDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showAddSongDialog = true }) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Agregar canción")
+                    if (isAdmin && playlist != null) {
+                        IconButton(onClick = { showAddSongDialog = true }) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Agregar canción")
+                        }
                     }
                 }
             )
         },
         floatingActionButton = {
-            if (items.isNotEmpty()) {
+            if (items.isNotEmpty() && playlist != null) {
                 ExtendedFloatingActionButton(
-                    onClick = { onOpenSong(items.first().song.id, playlistId) },
+                    onClick = { onOpenSong(items.first().id, playlist.id) },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     icon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
                     text = { Text("Iniciar repertorio") }
                 )
-            } else {
+            } else if (isAdmin && playlist != null) {
                 FloatingActionButton(
                     onClick = { showAddSongDialog = true },
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -137,7 +146,8 @@ fun PlaylistDetailScreen(
                     Text("Este repertorio está vacío", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Toca + para añadir cantos del cancionero en el orden deseado.",
+                        if (isAdmin) "Toca + para añadir cantos del cancionero en el orden deseado."
+                        else "Aún no se han agregado cantos a este repertorio.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -162,8 +172,7 @@ fun PlaylistDetailScreen(
                     }
                 }
 
-                itemsIndexed(items, key = { _, it -> it.song.id }) { index, item ->
-                    val song = item.song
+                itemsIndexed(items, key = { _, it -> it.id }) { index, song ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -200,29 +209,31 @@ fun PlaylistDetailScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    if (!song.audioPath.isNullOrBlank()) AudioBadgePill()
-                                    if (!song.pdfPath.isNullOrBlank()) PdfBadgePill()
+                                    if (!song.audioUrl.isNullOrBlank()) AudioBadgePill()
+                                    if (!song.pdfUrl.isNullOrBlank()) PdfBadgePill()
                                 }
                             }
-                            IconButton(
-                                onClick = { viewModel.moveSongInPlaylist(playlistId, items, index, index - 1) },
-                                enabled = index > 0,
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Subir", modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(
-                                onClick = { viewModel.moveSongInPlaylist(playlistId, items, index, index + 1) },
-                                enabled = index < items.lastIndex,
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Bajar", modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(
-                                onClick = { viewModel.removeSongFromPlaylist(playlistId, song.id) },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Quitar", modifier = Modifier.size(18.dp))
+                            if (isAdmin && playlist != null) {
+                                IconButton(
+                                    onClick = { viewModel.moveSongInPlaylist(playlist, index, index - 1) },
+                                    enabled = index > 0,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Subir", modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = { viewModel.moveSongInPlaylist(playlist, index, index + 1) },
+                                    enabled = index < items.lastIndex,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "Bajar", modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = { viewModel.removeSongFromPlaylist(playlist, song.id) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Quitar", modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
@@ -231,8 +242,8 @@ fun PlaylistDetailScreen(
         }
     }
 
-    if (showAddSongDialog) {
-        val currentIds = items.map { it.song.id }.toSet()
+    if (showAddSongDialog && isAdmin && playlist != null) {
+        val currentIds = playlist.songIds.toSet()
         val available = allSongs.filter { it.id !in currentIds }
 
         AlertDialog(
@@ -250,7 +261,7 @@ fun PlaylistDetailScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { viewModel.addSongToPlaylist(playlistId, song.id) }
+                                    .clickable { viewModel.addSongToPlaylist(playlist, song.id) }
                                     .padding(vertical = 8.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {

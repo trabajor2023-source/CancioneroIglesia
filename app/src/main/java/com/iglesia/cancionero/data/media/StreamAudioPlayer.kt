@@ -3,7 +3,6 @@ package com.iglesia.cancionero.data.media
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.PlaybackParams
-import android.os.Build
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,11 +13,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
 
 data class AudioPlaybackState(
-    val loadedPath: String? = null,
+    val loadedUrl: String? = null,
     val displayName: String? = null,
+    val isPreparing: Boolean = false,
     val isPlaying: Boolean = false,
     val isLooping: Boolean = false,
     val playbackSpeed: Float = 1.0f,
@@ -28,9 +27,9 @@ data class AudioPlaybackState(
 )
 
 /**
- * Lightweight offline audio player wrapping Android's MediaPlayer for local MP3/M4A/WAV/OGG files.
+ * Streams audio tracks (pistas) directly from Firebase Storage HTTPS URLs using Android MediaPlayer.
  */
-class LocalAudioPlayer {
+class StreamAudioPlayer {
     private var mediaPlayer: MediaPlayer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var progressJob: Job? = null
@@ -38,28 +37,34 @@ class LocalAudioPlayer {
     private val _state = MutableStateFlow(AudioPlaybackState())
     val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
 
-    fun loadAndToggle(file: File, displayName: String) {
-        if (_state.value.loadedPath == file.absolutePath && mediaPlayer != null) {
+    fun loadAndToggle(url: String, displayName: String, durationHintMs: Long = 0L) {
+        if (_state.value.loadedUrl == url && mediaPlayer != null && !_state.value.isPreparing) {
             togglePlayPause()
             return
         }
-        load(file, displayName, autoPlay = true)
+        if (_state.value.loadedUrl == url && _state.value.isPreparing) {
+            return
+        }
+        loadUrl(url, displayName, durationHintMs, autoPlay = true)
     }
 
-    fun load(file: File, displayName: String, autoPlay: Boolean = false) {
-        if (!file.exists()) {
-            _state.value = AudioPlaybackState(error = "El archivo de audio no se encuentra en el equipo.")
-            return
-        }
+    fun prepareMetadata(url: String, displayName: String, durationHintMs: Long = 0L) {
+        if (_state.value.loadedUrl == url && (mediaPlayer != null || _state.value.isPreparing)) return
+        loadUrl(url, displayName, durationHintMs, autoPlay = false)
+    }
 
-        if (_state.value.loadedPath == file.absolutePath && mediaPlayer != null) {
-            if (autoPlay && _state.value.isPlaying.not()) {
-                startInternal()
-            }
-            return
-        }
-
+    private fun loadUrl(url: String, displayName: String, durationHintMs: Long, autoPlay: Boolean) {
         releasePlayerOnly()
+        _state.value = _state.value.copy(
+            loadedUrl = url,
+            displayName = displayName,
+            isPreparing = true,
+            isPlaying = false,
+            positionMs = 0L,
+            durationMs = durationHintMs,
+            error = null
+        )
+
         try {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
@@ -68,47 +73,49 @@ class LocalAudioPlayer {
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
-                setDataSource(file.absolutePath)
+                setDataSource(url)
                 isLooping = _state.value.isLooping
-                prepare()
+                setOnPreparedListener { player ->
+                    val speed = _state.value.playbackSpeed
+                    if (speed != 1.0f) applySpeed(player, speed)
+                    _state.value = _state.value.copy(
+                        isPreparing = false,
+                        durationMs = player.duration.toLong().coerceAtLeast(durationHintMs),
+                        error = null
+                    )
+                    if (autoPlay) startInternal()
+                }
                 setOnCompletionListener {
                     if (!isLooping) {
                         _state.value = _state.value.copy(isPlaying = false, positionMs = 0L)
-                        seekTo(0)
+                        runCatching { seekTo(0) }
                         stopProgressTicker()
                     }
                 }
                 setOnErrorListener { _, _, _ ->
                     _state.value = _state.value.copy(
+                        isPreparing = false,
                         isPlaying = false,
-                        error = "No se pudo reproducir este formato de audio."
+                        error = "No se pudo cargar la pista. Revisa tu conexión a internet."
                     )
                     stopProgressTicker()
                     true
                 }
+                prepareAsync()
             }
             mediaPlayer = mp
-            val speed = _state.value.playbackSpeed
-            if (speed != 1.0f) applySpeed(mp, speed)
-
-            _state.value = _state.value.copy(
-                loadedPath = file.absolutePath,
-                displayName = displayName,
-                durationMs = mp.duration.toLong().coerceAtLeast(0L),
-                positionMs = 0L,
-                isPlaying = false,
-                error = null
-            )
-            if (autoPlay) startInternal()
         } catch (e: Exception) {
-            _state.value = AudioPlaybackState(
-                error = "Error al cargar audio: ${e.localizedMessage ?: "formato no compatible"}"
+            _state.value = _state.value.copy(
+                isPreparing = false,
+                isPlaying = false,
+                error = "Error al reproducir pista: ${e.localizedMessage ?: "sin conexión"}"
             )
         }
     }
 
     fun togglePlayPause() {
         val mp = mediaPlayer ?: return
+        if (_state.value.isPreparing) return
         if (mp.isPlaying) {
             mp.pause()
             _state.value = _state.value.copy(isPlaying = false, positionMs = mp.currentPosition.toLong())
@@ -125,12 +132,13 @@ class LocalAudioPlayer {
             _state.value = _state.value.copy(isPlaying = true, error = null)
             startProgressTicker()
         } catch (_: Exception) {
-            _state.value = _state.value.copy(isPlaying = false, error = "No se pudo iniciar la reproducción.")
+            _state.value = _state.value.copy(isPlaying = false, error = "No se pudo iniciar la pista.")
         }
     }
 
     fun seekTo(positionMs: Long) {
         val mp = mediaPlayer ?: return
+        if (_state.value.isPreparing) return
         val clamped = positionMs.coerceIn(0L, _state.value.durationMs)
         runCatching { mp.seekTo(clamped.toInt()) }
         _state.value = _state.value.copy(positionMs = clamped)
@@ -144,20 +152,19 @@ class LocalAudioPlayer {
 
     fun cycleSpeed() {
         val speeds = listOf(0.75f, 1.0f, 1.25f)
-        val currentIdx = speeds.indexOfFirst { kotlin.math.abs(it - _state.value.playbackSpeed) < 0.05f }
-        val nextSpeed = speeds[(currentIdx + 1) % speeds.size]
-        mediaPlayer?.let { applySpeed(it, nextSpeed) }
-        _state.value = _state.value.copy(playbackSpeed = nextSpeed)
+        val idx = speeds.indexOfFirst { kotlin.math.abs(it - _state.value.playbackSpeed) < 0.05f }
+        val next = speeds[(idx + 1) % speeds.size]
+        if (!_state.value.isPreparing) {
+            mediaPlayer?.let { applySpeed(it, next) }
+        }
+        _state.value = _state.value.copy(playbackSpeed = next)
     }
 
     private fun applySpeed(mp: MediaPlayer, speed: Float) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            runCatching {
-                val wasPlaying = mp.isPlaying
-                val params = PlaybackParams().setSpeed(speed)
-                mp.playbackParams = params
-                if (!wasPlaying) mp.pause()
-            }
+        runCatching {
+            val wasPlaying = mp.isPlaying
+            mp.playbackParams = PlaybackParams().setSpeed(speed)
+            if (!wasPlaying) mp.pause()
         }
     }
 
@@ -166,7 +173,7 @@ class LocalAudioPlayer {
         progressJob = scope.launch {
             while (isActive) {
                 val mp = mediaPlayer ?: break
-                if (mp.isPlaying) {
+                if (!_state.value.isPreparing && mp.isPlaying) {
                     _state.value = _state.value.copy(positionMs = mp.currentPosition.toLong())
                 }
                 delay(250L)
@@ -186,12 +193,8 @@ class LocalAudioPlayer {
 
     private fun releasePlayerOnly() {
         stopProgressTicker()
-        runCatching {
-            mediaPlayer?.stop()
-        }
-        runCatching {
-            mediaPlayer?.release()
-        }
+        runCatching { mediaPlayer?.stop() }
+        runCatching { mediaPlayer?.release() }
         mediaPlayer = null
     }
 }

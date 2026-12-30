@@ -14,19 +14,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -55,7 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.iglesia.cancionero.data.db.SongEntity
+import com.iglesia.cancionero.data.remote.RemoteSong
 import com.iglesia.cancionero.domain.ChordEngine
 import com.iglesia.cancionero.domain.SongCategory
 import com.iglesia.cancionero.domain.SortOrder
@@ -69,15 +64,16 @@ import com.iglesia.cancionero.ui.viewmodel.CancioneroViewModel
 @Composable
 fun SongsScreen(
     viewModel: CancioneroViewModel,
-    onSongClick: (Long) -> Unit,
+    onSongClick: (String) -> Unit,
     onAddSongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val songs by viewModel.filteredSongs.collectAsState()
     val allSongs by viewModel.allSongs.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
-    val selectedFilter by viewModel.selectedFilter.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val profile by viewModel.userProfile.collectAsState()
+    val isAdmin = profile?.isAdmin == true
 
     var showSortMenu by remember { mutableStateOf(false) }
 
@@ -92,12 +88,12 @@ fun SongsScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Cancionero",
+                            text = "CancioneroMX",
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "${allSongs.size} ${if (allSongs.size == 1) "canto" else "cantos"} • Modo sin conexión",
+                            text = "${allSongs.size} ${if (allSongs.size == 1) "canto" else "cantos"} • Sincronizado en línea",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -107,7 +103,7 @@ fun SongsScreen(
                     Box {
                         IconButton(onClick = { showSortMenu = true }) {
                             Icon(
-                                imageVector = Icons.Rounded.Sort,
+                                imageVector = Icons.AutoMirrored.Rounded.Sort,
                                 contentDescription = "Ordenar canciones"
                             )
                         }
@@ -115,7 +111,7 @@ fun SongsScreen(
                             expanded = showSortMenu,
                             onDismissRequest = { showSortMenu = false }
                         ) {
-                            SortOrder.entries.forEach { order ->
+                            listOf(SortOrder.NUMBER, SortOrder.TITLE, SortOrder.RECENT).forEach { order ->
                                 DropdownMenuItem(
                                     text = {
                                         Text(
@@ -140,13 +136,15 @@ fun SongsScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onAddSongClick,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("Subir canción") }
-            )
+            if (isAdmin) {
+                ExtendedFloatingActionButton(
+                    onClick = onAddSongClick,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                    text = { Text("Subir canción") }
+                )
+            }
         }
     ) { padding ->
         Column(
@@ -154,16 +152,11 @@ fun SongsScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Search bar
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = viewModel::updateSearchQuery,
-                placeholder = {
-                    Text("Buscar título, número, letra o autor…")
-                },
-                leadingIcon = {
-                    Icon(Icons.Rounded.Search, contentDescription = null)
-                },
+                placeholder = { Text("Buscar título, número, letra o autor…") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { viewModel.updateSearchQuery("") }) {
@@ -183,91 +176,24 @@ fun SongsScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp)
             )
 
-            // Filter chips
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Single filter chip: "Todas"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                item {
-                    FilterChip(
-                        selected = selectedFilter == null,
-                        onClick = { viewModel.updateFilter(null) },
-                        label = { Text("Todas") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                FilterChip(
+                    selected = true,
+                    onClick = { viewModel.updateSearchQuery("") },
+                    label = { Text("Todas (${songs.size})") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
-                }
-                item {
-                    FilterChip(
-                        selected = selectedFilter == CancioneroViewModel.FILTER_FAVORITES,
-                        onClick = {
-                            viewModel.updateFilter(
-                                if (selectedFilter == CancioneroViewModel.FILTER_FAVORITES) null
-                                else CancioneroViewModel.FILTER_FAVORITES
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Rounded.Favorite,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = { Text("Favoritas") }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = selectedFilter == CancioneroViewModel.FILTER_WITH_AUDIO,
-                        onClick = {
-                            viewModel.updateFilter(
-                                if (selectedFilter == CancioneroViewModel.FILTER_WITH_AUDIO) null
-                                else CancioneroViewModel.FILTER_WITH_AUDIO
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Rounded.AudioFile,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = { Text("Con audio") }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = selectedFilter == CancioneroViewModel.FILTER_WITH_PDF,
-                        onClick = {
-                            viewModel.updateFilter(
-                                if (selectedFilter == CancioneroViewModel.FILTER_WITH_PDF) null
-                                else CancioneroViewModel.FILTER_WITH_PDF
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Rounded.PictureAsPdf,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = { Text("Con PDF") }
-                    )
-                }
-                items(SongCategory.entries) { cat ->
-                    FilterChip(
-                        selected = selectedFilter == cat.name,
-                        onClick = {
-                            viewModel.updateFilter(if (selectedFilter == cat.name) null else cat.name)
-                        },
-                        label = { Text(cat.label) }
-                    )
-                }
+                )
             }
 
-            // Song list
             if (songs.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -286,12 +212,15 @@ fun SongsScreen(
                             modifier = Modifier.size(56.dp)
                         )
                         Text(
-                            text = "No se encontraron canciones",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = if (searchQuery.isNotBlank()) "Sin resultados para tu búsqueda" else "Aún no hay canciones publicadas",
+                            style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Prueba otro filtro o presiona «Subir canción» para agregar una letra, audio MP3 o PDF desde tu equipo.",
+                            text = if (isAdmin) {
+                                "Presiona «Subir canción» para publicar una letra, pista MP3 o PDF y compartirla con todos."
+                            } else {
+                                "Cuando el administrador suba canciones, aparecerán aquí automáticamente."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -303,7 +232,7 @@ fun SongsScreen(
                         start = 16.dp,
                         end = 16.dp,
                         top = 4.dp,
-                        bottom = 92.dp
+                        bottom = if (isAdmin) 92.dp else 24.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -313,8 +242,7 @@ fun SongsScreen(
                             displayKey = if (song.originalKey.isNotBlank()) {
                                 ChordEngine.transposeKey(song.originalKey, 0, settings.chordNotation)
                             } else "",
-                            onClick = { onSongClick(song.id) },
-                            onToggleFavorite = { viewModel.toggleFavorite(song) }
+                            onClick = { onSongClick(song.id) }
                         )
                     }
                 }
@@ -325,10 +253,9 @@ fun SongsScreen(
 
 @Composable
 private fun SongRowCard(
-    song: SongEntity,
+    song: RemoteSong,
     displayKey: String,
-    onClick: () -> Unit,
-    onToggleFavorite: () -> Unit
+    onClick: () -> Unit
 ) {
     val categoryLabel = SongCategory.fromLabel(song.category).label
 
@@ -382,20 +309,13 @@ private fun SongRowCard(
                             containerColor = MaterialTheme.colorScheme.secondaryContainer
                         )
                     }
-                    if (!song.audioPath.isNullOrBlank()) {
+                    if (!song.audioUrl.isNullOrBlank()) {
                         AudioBadgePill()
                     }
-                    if (!song.pdfPath.isNullOrBlank()) {
+                    if (!song.pdfUrl.isNullOrBlank()) {
                         PdfBadgePill()
                     }
                 }
-            }
-            IconButton(onClick = onToggleFavorite) {
-                Icon(
-                    imageVector = if (song.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = if (song.isFavorite) "Quitar de favoritas" else "Marcar favorita",
-                    tint = if (song.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }

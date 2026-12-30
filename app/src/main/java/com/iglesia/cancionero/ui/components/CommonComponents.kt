@@ -79,7 +79,7 @@ fun SmallMediaPill(
 fun AudioBadgePill(modifier: Modifier = Modifier) {
     val extra = LocalSanctuaryColors.current
     SmallMediaPill(
-        label = "Audio",
+        label = "MP3",
         icon = Icons.Rounded.AudioFile,
         contentColor = extra.audioBadge,
         containerColor = extra.audioBadgeBg,

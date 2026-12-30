@@ -16,26 +16,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
@@ -43,6 +40,7 @@ import androidx.compose.material.icons.rounded.TextDecrease
 import androidx.compose.material.icons.rounded.TextIncrease
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -85,26 +83,29 @@ import com.iglesia.cancionero.ui.components.ChordLyricsView
 import com.iglesia.cancionero.ui.components.PdfViewerComponent
 import com.iglesia.cancionero.ui.viewmodel.CancioneroViewModel
 import kotlinx.coroutines.delay
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SongDetailScreen(
-    songId: Long,
-    playlistId: Long?,
+    songId: String,
+    playlistId: String?,
     viewModel: CancioneroViewModel,
     onBack: () -> Unit,
-    onEdit: (Long) -> Unit,
-    onOpenSong: (Long) -> Unit
+    onEdit: (String) -> Unit,
+    onOpenSong: (String) -> Unit
 ) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
-    val song by viewModel.observeSong(songId).collectAsState(initial = null)
-    val audioState by viewModel.audioState.collectAsState()
+    val allSongs by viewModel.allSongs.collectAsState()
     val playlists by viewModel.playlists.collectAsState()
-    val playlistSongs by remember(playlistId) {
-        if (playlistId != null) viewModel.observeSongsForPlaylist(playlistId)
-        else kotlinx.coroutines.flow.flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
+    val audioState by viewModel.audioState.collectAsState()
+    val profile by viewModel.userProfile.collectAsState()
+    val isAdmin = profile?.isAdmin == true
+
+    val currentSong = allSongs.firstOrNull { it.id == songId }
+    val activePlaylist = playlistId?.let { id -> playlists.firstOrNull { it.id == id } }
+    val playlistSongIds = activePlaylist?.songIds.orEmpty()
 
     var transposeSteps by remember(songId) { mutableIntStateOf(0) }
     var showChords by remember(songId) { mutableStateOf(settings.showChordsByDefault) }
@@ -117,29 +118,36 @@ fun SongDetailScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showAddToPlaylistDialog by remember { mutableStateOf(false) }
 
+    var remotePdfFile by remember(songId) { mutableStateOf<File?>(null) }
+    var isPdfLoading by remember(songId) { mutableStateOf(false) }
+    var pdfError by remember(songId) { mutableStateOf<String?>(null) }
+
     val scrollState = rememberScrollState()
 
-    // Keep screen awake during worship/rehearsal
     DisposableEffect(keepScreenOn) {
         val window = (context as? Activity)?.window
-        if (keepScreenOn) {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
+    LaunchedEffect(currentSong?.id, currentSong?.audioUrl) {
+        currentSong?.let {
+            if (!it.audioUrl.isNullOrBlank()) viewModel.prepareTrackMetadata(it)
         }
     }
 
-    // Load audio metadata when viewing a song with audio
-    LaunchedEffect(song?.id, song?.audioPath) {
-        song?.let {
-            if (!it.audioPath.isNullOrBlank()) {
-                viewModel.loadSongAudioIfNeeded(it)
-            }
+    LaunchedEffect(selectedTab, currentSong?.pdfUrl) {
+        val pdfUrl = currentSong?.pdfUrl
+        if (selectedTab == 1 && !pdfUrl.isNullOrBlank() && remotePdfFile == null && !isPdfLoading) {
+            isPdfLoading = true
+            pdfError = null
+            viewModel.fetchRemotePdf(pdfUrl, "${currentSong.id}_${currentSong.updatedAt}")
+                .onSuccess { remotePdfFile = it }
+                .onFailure { pdfError = "No se pudo descargar el PDF. Revisa tu conexión." }
+            isPdfLoading = false
         }
     }
 
-    // Gentle auto-scroll loop
     LaunchedEffect(autoScroll) {
         while (autoScroll) {
             if (scrollState.value < scrollState.maxValue) {
@@ -151,7 +159,6 @@ fun SongDetailScreen(
         }
     }
 
-    val currentSong = song
     if (currentSong == null) {
         Scaffold(
             topBar = {
@@ -177,17 +184,14 @@ fun SongDetailScreen(
         return
     }
 
-    val hasPdf = !currentSong.pdfPath.isNullOrBlank()
-    val hasAudio = !currentSong.audioPath.isNullOrBlank()
-    val resolvedAudio = remember(currentSong.audioPath) { viewModel.resolveFile(currentSong.audioPath) }
-    val resolvedPdf = remember(currentSong.pdfPath) { viewModel.resolveFile(currentSong.pdfPath) }
-    val isThisAudioLoaded = resolvedAudio != null && audioState.loadedPath == resolvedAudio.absolutePath
+    val hasPdf = !currentSong.pdfUrl.isNullOrBlank()
+    val hasAudio = !currentSong.audioUrl.isNullOrBlank()
+    val isThisAudioLoaded = hasAudio && audioState.loadedUrl == currentSong.audioUrl
     val displayKey = ChordEngine.transposeKey(currentSong.originalKey, transposeSteps, notation)
 
-    // Playlist prev / next helpers
-    val currentPlaylistIndex = playlistSongs.indexOfFirst { it.song.id == currentSong.id }
-    val prevSongId = if (currentPlaylistIndex > 0) playlistSongs[currentPlaylistIndex - 1].song.id else null
-    val nextSongId = if (currentPlaylistIndex in 0 until playlistSongs.lastIndex) playlistSongs[currentPlaylistIndex + 1].song.id else null
+    val currentPlaylistIndex = playlistSongIds.indexOf(currentSong.id)
+    val prevSongId = if (currentPlaylistIndex > 0) playlistSongIds[currentPlaylistIndex - 1] else null
+    val nextSongId = if (currentPlaylistIndex in 0 until playlistSongIds.lastIndex) playlistSongIds[currentPlaylistIndex + 1] else null
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -224,15 +228,10 @@ fun SongDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.toggleFavorite(currentSong) }) {
-                        Icon(
-                            imageVector = if (currentSong.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "Favorita",
-                            tint = if (currentSong.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = { onEdit(currentSong.id) }) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "Editar")
+                    if (isAdmin) {
+                        IconButton(onClick = { onEdit(currentSong.id) }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Editar")
+                        }
                     }
                     Box {
                         IconButton(onClick = { showMenu = true }) {
@@ -242,14 +241,16 @@ fun SongDetailScreen(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false }
                         ) {
-                            DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, contentDescription = null) },
-                                text = { Text("Agregar a repertorio") },
-                                onClick = {
-                                    showMenu = false
-                                    showAddToPlaylistDialog = true
-                                }
-                            )
+                            if (isAdmin) {
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
+                                    text = { Text("Agregar a repertorio") },
+                                    onClick = {
+                                        showMenu = false
+                                        showAddToPlaylistDialog = true
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                                 text = { Text("Compartir letra y acordes") },
@@ -288,16 +289,18 @@ fun SongDetailScreen(
                                     showMenu = false
                                 }
                             )
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                                },
-                                text = { Text("Eliminar canción", color = MaterialTheme.colorScheme.error) },
-                                onClick = {
-                                    showMenu = false
-                                    showDeleteConfirm = true
-                                }
-                            )
+                            if (isAdmin) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                    },
+                                    text = { Text("Eliminar canción", color = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        showMenu = false
+                                        showDeleteConfirm = true
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -305,8 +308,7 @@ fun SongDetailScreen(
         },
         bottomBar = {
             Column {
-                // Playlist quick navigation bar when opened from a worship setlist
-                if (playlistId != null && playlistSongs.size > 1 && currentPlaylistIndex >= 0) {
+                if (activePlaylist != null && playlistSongIds.size > 1 && currentPlaylistIndex >= 0) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         tonalElevation = 2.dp
@@ -326,7 +328,7 @@ fun SongDetailScreen(
                                 Text("Anterior")
                             }
                             Text(
-                                text = "${currentPlaylistIndex + 1} / ${playlistSongs.size}",
+                                text = "${currentPlaylistIndex + 1} / ${playlistSongIds.size}",
                                 style = MaterialTheme.typography.labelLarge
                             )
                             TextButton(
@@ -340,14 +342,13 @@ fun SongDetailScreen(
                     }
                 }
 
-                // Built-in offline audio player when audio file is attached
                 if (hasAudio) {
                     AudioPlayerBar(
-                        displayName = currentSong.audioDisplayName ?: "Audio adjunto",
+                        displayName = currentSong.audioDisplayName ?: "Pista MP3",
                         durationHintMs = currentSong.audioDurationMs,
                         playbackState = audioState,
                         isThisTrackLoaded = isThisAudioLoaded,
-                        onPlayPause = { viewModel.playOrToggleSongAudio(currentSong) },
+                        onPlayPause = { viewModel.playOrToggleTrack(currentSong) },
                         onSeek = viewModel::seekAudio,
                         onToggleLoop = viewModel::toggleAudioLoop,
                         onCycleSpeed = viewModel::cycleAudioSpeed
@@ -361,7 +362,6 @@ fun SongDetailScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Optional Lyrics / PDF tabs
             if (hasPdf) {
                 TabRow(
                     selectedTabIndex = selectedTab,
@@ -381,7 +381,6 @@ fun SongDetailScreen(
             }
 
             if (selectedTab == 0 || !hasPdf) {
-                // Musician toolbar: chords toggle, transpose +/-, notation, font size, auto-scroll
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -402,7 +401,6 @@ fun SongDetailScreen(
                         )
                     }
 
-                    // Transposer pill
                     item {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -460,7 +458,6 @@ fun SongDetailScreen(
                         }
                     }
 
-                    // Notation switch (C D E <-> Do Re Mi)
                     item {
                         FilterChip(
                             selected = notation == ChordNotation.LATIN,
@@ -473,7 +470,6 @@ fun SongDetailScreen(
                         )
                     }
 
-                    // Font size controls
                     item {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -494,7 +490,6 @@ fun SongDetailScreen(
                         }
                     }
 
-                    // Auto-scroll toggle
                     item {
                         FilterChip(
                             selected = autoScroll,
@@ -513,7 +508,6 @@ fun SongDetailScreen(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Lyrics & Chords scroll area
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -569,21 +563,41 @@ fun SongDetailScreen(
                     Spacer(modifier = Modifier.height(80.dp))
                 }
             } else {
-                PdfViewerComponent(
-                    pdfFile = resolvedPdf,
-                    displayName = currentSong.pdfDisplayName ?: "Partitura.pdf",
-                    modifier = Modifier.fillMaxSize()
-                )
+                when {
+                    isPdfLoading -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator()
+                                Text("Cargando partitura PDF…", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    pdfError != null -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(pdfError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    else -> {
+                        PdfViewerComponent(
+                            pdfFile = remotePdfFile,
+                            displayName = currentSong.pdfDisplayName ?: "Partitura.pdf",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
             }
         }
     }
 
-    if (showDeleteConfirm) {
+    if (showDeleteConfirm && isAdmin) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("¿Eliminar canción?") },
             text = {
-                Text("Se eliminará «${currentSong.title}» y sus archivos de audio o PDF guardados dentro de la app.")
+                Text("Se eliminará «${currentSong.title}» y su pista MP3 / PDF para todos los usuarios.")
             },
             confirmButton = {
                 TextButton(
@@ -603,19 +617,19 @@ fun SongDetailScreen(
         )
     }
 
-    if (showAddToPlaylistDialog) {
+    if (showAddToPlaylistDialog && isAdmin) {
         AlertDialog(
             onDismissRequest = { showAddToPlaylistDialog = false },
             title = { Text("Agregar a repertorio") },
             text = {
                 if (playlists.isEmpty()) {
-                    Text("Aún no tienes repertorios. Ve a la pestaña «Repertorios» para crear uno (ej. Misa Domingo).")
+                    Text("Aún no tienes repertorios. Ve a la pestaña «Repertorios» para crear uno.")
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         playlists.forEach { item ->
                             TextButton(
                                 onClick = {
-                                    viewModel.addSongToPlaylist(item.playlist.id, currentSong.id)
+                                    viewModel.addSongToPlaylist(item, currentSong.id)
                                     showAddToPlaylistDialog = false
                                 },
                                 modifier = Modifier.fillMaxWidth()
@@ -625,9 +639,9 @@ fun SongDetailScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(item.playlist.name)
+                                    Text(item.name)
                                     Text(
-                                        "${item.songCount} cantos",
+                                        "${item.songIds.size} cantos",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

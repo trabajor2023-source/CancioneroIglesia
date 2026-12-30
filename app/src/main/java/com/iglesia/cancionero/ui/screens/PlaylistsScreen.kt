@@ -17,10 +17,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -46,20 +46,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.iglesia.cancionero.data.db.PlaylistEntity
-import com.iglesia.cancionero.data.db.PlaylistWithCount
+import com.iglesia.cancionero.data.remote.RemotePlaylist
 import com.iglesia.cancionero.ui.viewmodel.CancioneroViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistsScreen(
     viewModel: CancioneroViewModel,
-    onPlaylistClick: (Long) -> Unit,
+    onPlaylistClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val playlists by viewModel.playlists.collectAsState()
+    val profile by viewModel.userProfile.collectAsState()
+    val isAdmin = profile?.isAdmin == true
+
     var showCreateDialog by remember { mutableStateOf(false) }
-    var playlistToDelete by remember { mutableStateOf<PlaylistEntity?>(null) }
+    var playlistToDelete by remember { mutableStateOf<RemotePlaylist?>(null) }
 
     Scaffold(
         modifier = modifier,
@@ -86,13 +88,15 @@ fun PlaylistsScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { showCreateDialog = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("Nuevo repertorio") }
-            )
+            if (isAdmin) {
+                ExtendedFloatingActionButton(
+                    onClick = { showCreateDialog = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                    text = { Text("Nuevo repertorio") }
+                )
+            }
         }
     ) { padding ->
         if (playlists.isEmpty()) {
@@ -108,7 +112,7 @@ fun PlaylistsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.QueueMusic,
+                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                         modifier = Modifier.size(56.dp)
@@ -118,7 +122,11 @@ fun PlaylistsScreen(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "Crea una lista para organizar el orden de los cantos de tu próxima misa o ensayo.",
+                        text = if (isAdmin) {
+                            "Crea una lista para organizar el orden de los cantos de tu próxima misa o ensayo."
+                        } else {
+                            "Cuando el administrador cree repertorios, aparecerán aquí."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -129,21 +137,22 @@ fun PlaylistsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = if (isAdmin) 92.dp else 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(playlists, key = { it.playlist.id }) { item ->
+                items(playlists, key = { it.id }) { item ->
                     PlaylistCard(
                         item = item,
-                        onClick = { onPlaylistClick(item.playlist.id) },
-                        onDelete = { playlistToDelete = item.playlist }
+                        isAdmin = isAdmin,
+                        onClick = { onPlaylistClick(item.id) },
+                        onDelete = { playlistToDelete = item }
                     )
                 }
             }
         }
     }
 
-    if (showCreateDialog) {
+    if (showCreateDialog && isAdmin) {
         var name by remember { mutableStateOf("") }
         var date by remember { mutableStateOf("") }
         var notes by remember { mutableStateOf("") }
@@ -203,7 +212,7 @@ fun PlaylistsScreen(
         AlertDialog(
             onDismissRequest = { playlistToDelete = null },
             title = { Text("¿Eliminar repertorio?") },
-            text = { Text("Se eliminará la lista «${target.name}». Las canciones seguirán en el cancionero.") },
+            text = { Text("Se eliminará la lista «${target.name}» para todos. Las canciones seguirán en el cancionero.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -225,7 +234,8 @@ fun PlaylistsScreen(
 
 @Composable
 private fun PlaylistCard(
-    item: PlaylistWithCount,
+    item: RemotePlaylist,
+    isAdmin: Boolean,
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -244,7 +254,7 @@ private fun PlaylistCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Rounded.QueueMusic,
+                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(32.dp)
@@ -252,24 +262,24 @@ private fun PlaylistCard(
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = item.playlist.name,
+                    text = item.name,
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 val meta = buildList {
-                    add("${item.songCount} ${if (item.songCount == 1) "canto" else "cantos"}")
-                    if (item.playlist.eventDate.isNotBlank()) add(item.playlist.eventDate)
+                    add("${item.songIds.size} ${if (item.songIds.size == 1) "canto" else "cantos"}")
+                    if (item.eventDate.isNotBlank()) add(item.eventDate)
                 }.joinToString(" • ")
                 Text(
                     text = meta,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (item.playlist.notes.isNotBlank()) {
+                if (item.notes.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = item.playlist.notes,
+                        text = item.notes,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -277,12 +287,14 @@ private fun PlaylistCard(
                     )
                 }
             }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Rounded.Delete,
-                    contentDescription = "Eliminar repertorio",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            if (isAdmin) {
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = "Eliminar repertorio",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,

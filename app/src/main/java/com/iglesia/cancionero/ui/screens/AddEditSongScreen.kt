@@ -1,9 +1,8 @@
 package com.iglesia.cancionero.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +42,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -58,14 +58,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -73,10 +72,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.iglesia.cancionero.data.db.SongEntity
+import com.iglesia.cancionero.data.remote.RemoteSong
 import com.iglesia.cancionero.domain.ChordEngine
 import com.iglesia.cancionero.domain.SongCategory
-import com.iglesia.cancionero.domain.formatDuration
 import com.iglesia.cancionero.ui.components.ChordLyricsView
 import com.iglesia.cancionero.ui.theme.LocalSanctuaryColors
 import com.iglesia.cancionero.ui.viewmodel.CancioneroViewModel
@@ -85,19 +83,21 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddEditSongScreen(
-    songId: Long?,
+    songId: String?,
     viewModel: CancioneroViewModel,
     onBack: () -> Unit,
-    onSaved: (Long) -> Unit
+    onSaved: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsState()
     val extraColors = LocalSanctuaryColors.current
-    val isEditing = songId != null && songId > 0L
+    val isEditing = !songId.isNullOrBlank()
 
-    var loadedOriginal by remember { mutableStateOf<SongEntity?>(null) }
+    var loadedOriginal by remember { mutableStateOf<RemoteSong?>(null) }
     var isLoading by remember { mutableStateOf(isEditing) }
-    var isImporting by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf<String?>(null) }
 
     var numberText by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
@@ -107,20 +107,23 @@ fun AddEditSongScreen(
     var tempoBpm by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var lyricsField by remember { mutableStateOf(TextFieldValue("")) }
-    var isFavorite by remember { mutableStateOf(false) }
 
-    var audioPath by remember { mutableStateOf<String?>(null) }
-    var audioDisplayName by remember { mutableStateOf<String?>(null) }
-    var audioDurationMs by remember { mutableLongStateOf(0L) }
+    // Audio MP3 state
+    var pendingAudioUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingAudioName by remember { mutableStateOf<String?>(null) }
+    var existingAudioName by remember { mutableStateOf<String?>(null) }
+    var removeExistingAudio by remember { mutableStateOf(false) }
 
-    var pdfPath by remember { mutableStateOf<String?>(null) }
-    var pdfDisplayName by remember { mutableStateOf<String?>(null) }
+    // PDF state
+    var pendingPdfUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingPdfName by remember { mutableStateOf<String?>(null) }
+    var existingPdfName by remember { mutableStateOf<String?>(null) }
+    var removeExistingPdf by remember { mutableStateOf(false) }
 
     var categoryExpanded by remember { mutableStateOf(false) }
-    var editorTab by remember { mutableIntStateOf(0) } // 0 = Editor, 1 = Vista previa
+    var editorTab by remember { mutableIntStateOf(0) }
     var titleError by remember { mutableStateOf<String?>(null) }
 
-    // Load existing song or suggest next number
     LaunchedEffect(songId) {
         if (isEditing && songId != null) {
             val existing = viewModel.getSongById(songId)
@@ -134,45 +137,32 @@ fun AddEditSongScreen(
                 tempoBpm = existing.tempoBpm
                 notes = existing.notes
                 lyricsField = TextFieldValue(existing.lyrics)
-                isFavorite = existing.isFavorite
-                audioPath = existing.audioPath
-                audioDisplayName = existing.audioDisplayName
-                audioDurationMs = existing.audioDurationMs
-                pdfPath = existing.pdfPath
-                pdfDisplayName = existing.pdfDisplayName
+                existingAudioName = if (!existing.audioUrl.isNullOrBlank()) existing.audioDisplayName ?: "pista.mp3" else null
+                existingPdfName = if (!existing.pdfUrl.isNullOrBlank()) existing.pdfDisplayName ?: "partitura.pdf" else null
             }
             isLoading = false
         } else {
-            val next = viewModel.getNextSongNumber()
-            numberText = next.toString()
+            numberText = viewModel.getNextSongNumber().toString()
         }
     }
 
-    // SAF Pickers — copy files into app-private storage so they stay 100% offline
-    val audioPicker = rememberLauncherForActivityResult(
+    // Audio picker restricted to MP3 only
+    val mp3Picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            isImporting = true
-            viewModel.importAudioFile(uri)
-                .onSuccess { info ->
-                    val oldTemp = audioPath
-                    if (oldTemp != null && oldTemp != loadedOriginal?.audioPath) {
-                        viewModel.discardTempFile(oldTemp)
-                    }
-                    audioPath = info.relativePath
-                    audioDisplayName = info.displayName
-                    audioDurationMs = info.durationMs
-                    if (title.isBlank()) {
-                        title = info.displayName.substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim()
-                    }
-                    viewModel.showMessage("Audio cargado: ${info.displayName}")
-                }
-                .onFailure {
-                    viewModel.showMessage("No se pudo importar el audio: ${it.localizedMessage ?: "error"}")
-                }
-            isImporting = false
+        val displayName = viewModel.queryDisplayName(uri) ?: "pista.mp3"
+        val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+        val isMp3 = displayName.lowercase().endsWith(".mp3") || mime == "audio/mpeg" || mime == "audio/mp3"
+        if (!isMp3) {
+            viewModel.showMessage("Solo se permiten archivos en formato MP3.")
+            return@rememberLauncherForActivityResult
+        }
+        pendingAudioUri = uri
+        pendingAudioName = displayName
+        removeExistingAudio = false
+        if (title.isBlank()) {
+            title = displayName.substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim()
         }
     }
 
@@ -180,25 +170,12 @@ fun AddEditSongScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            isImporting = true
-            viewModel.importPdfFile(uri)
-                .onSuccess { info ->
-                    val oldTemp = pdfPath
-                    if (oldTemp != null && oldTemp != loadedOriginal?.pdfPath) {
-                        viewModel.discardTempFile(oldTemp)
-                    }
-                    pdfPath = info.relativePath
-                    pdfDisplayName = info.displayName
-                    if (title.isBlank()) {
-                        title = info.displayName.substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim()
-                    }
-                    viewModel.showMessage("PDF cargado: ${info.displayName}")
-                }
-                .onFailure {
-                    viewModel.showMessage("No se pudo importar el PDF: ${it.localizedMessage ?: "error"}")
-                }
-            isImporting = false
+        val displayName = viewModel.queryDisplayName(uri) ?: "partitura.pdf"
+        pendingPdfUri = uri
+        pendingPdfName = displayName
+        removeExistingPdf = false
+        if (title.isBlank()) {
+            title = displayName.substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim()
         }
     }
 
@@ -207,8 +184,7 @@ fun AddEditSongScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            isImporting = true
-            viewModel.importLyricsTextFile(uri)
+            viewModel.readLyricsTextFile(uri)
                 .onSuccess { (fileName, content) ->
                     lyricsField = TextFieldValue(content)
                     if (title.isBlank()) {
@@ -219,7 +195,6 @@ fun AddEditSongScreen(
                 .onFailure {
                     viewModel.showMessage("No se pudo leer el archivo de texto.")
                 }
-            isImporting = false
         }
     }
 
@@ -238,8 +213,11 @@ fun AddEditSongScreen(
             titleError = "Ingresa un título para la canción"
             return
         }
-        val song = SongEntity(
-            id = loadedOriginal?.id ?: 0L,
+        isSaving = true
+        statusText = "Preparando publicación…"
+        val base = loadedOriginal ?: RemoteSong()
+        val updated = base.copy(
+            id = loadedOriginal?.id.orEmpty(),
             number = numberText.trim().toIntOrNull(),
             title = cleanTitle,
             author = author.trim(),
@@ -247,17 +225,32 @@ fun AddEditSongScreen(
             originalKey = originalKey.trim(),
             tempoBpm = tempoBpm.trim(),
             lyrics = lyricsField.text,
-            notes = notes.trim(),
-            isFavorite = isFavorite,
-            audioPath = audioPath,
-            audioDisplayName = audioDisplayName,
-            audioDurationMs = audioDurationMs,
-            pdfPath = pdfPath,
-            pdfDisplayName = pdfDisplayName,
-            createdAt = loadedOriginal?.createdAt ?: System.currentTimeMillis()
+            notes = notes.trim()
         )
-        viewModel.saveSong(song, onSaved = onSaved)
+        viewModel.saveSong(
+            song = updated,
+            newAudioUri = pendingAudioUri,
+            newAudioName = pendingAudioName,
+            removeAudio = removeExistingAudio && pendingAudioUri == null,
+            newPdfUri = pendingPdfUri,
+            newPdfName = pendingPdfName,
+            removePdf = removeExistingPdf && pendingPdfUri == null,
+            onStatus = { statusText = it },
+            onSaved = { savedId ->
+                isSaving = false
+                statusText = null
+                onSaved(savedId)
+            },
+            onError = { err ->
+                isSaving = false
+                statusText = null
+                viewModel.showMessage(err)
+            }
+        )
     }
+
+    val shownAudioName = pendingAudioName ?: if (!removeExistingAudio) existingAudioName else null
+    val shownPdfName = pendingPdfName ?: if (!removeExistingPdf) existingPdfName else null
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -267,7 +260,7 @@ fun AddEditSongScreen(
                     containerColor = MaterialTheme.colorScheme.background
                 ),
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, enabled = !isSaving) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Cancelar")
                     }
                 },
@@ -277,13 +270,21 @@ fun AddEditSongScreen(
                 actions = {
                     Button(
                         onClick = ::performSave,
-                        enabled = !isImporting,
+                        enabled = !isSaving,
                         modifier = Modifier.padding(end = 12.dp),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Guardar")
+                        Text(if (isSaving) "Subiendo…" else "Publicar")
                     }
                 }
             )
@@ -309,7 +310,28 @@ fun AddEditSongScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Section 1: Upload files from device
+            if (statusText != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = statusText.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+
+            // Upload media section
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -331,22 +353,17 @@ fun AddEditSongScreen(
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Archivos desde tu equipo",
+                            text = "Pista MP3 y partitura PDF",
                             style = MaterialTheme.typography.titleMedium
                         )
-                        if (isImporting) {
-                            Spacer(modifier = Modifier.weight(1f))
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        }
                     }
                     Text(
-                        text = "Los archivos se copian dentro de la app para funcionar sin internet aunque borres el original.",
+                        text = "Solo se aceptan pistas en formato MP3 por el momento. Al publicar, todos los usuarios podrán escucharla y verla desde sus teléfonos.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    // Audio attachment slot
-                    if (audioPath != null) {
+                    if (shownAudioName != null) {
                         Surface(
                             color = extraColors.audioBadgeBg,
                             shape = RoundedCornerShape(12.dp),
@@ -360,51 +377,40 @@ fun AddEditSongScreen(
                             ) {
                                 Icon(Icons.Rounded.AudioFile, contentDescription = null, tint = extraColors.audioBadge)
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = audioDisplayName ?: "Audio adjunto",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = extraColors.audioBadge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (audioDurationMs > 0L) {
-                                        Text(
-                                            text = "Duración: ${formatDuration(audioDurationMs)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = extraColors.audioBadge.copy(alpha = 0.85f)
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = shownAudioName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = extraColors.audioBadge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 IconButton(
                                     onClick = {
-                                        val old = audioPath
-                                        if (old != null && old != loadedOriginal?.audioPath) {
-                                            viewModel.discardTempFile(old)
-                                        }
-                                        audioPath = null
-                                        audioDisplayName = null
-                                        audioDurationMs = 0L
-                                    }
+                                        pendingAudioUri = null
+                                        pendingAudioName = null
+                                        removeExistingAudio = true
+                                    },
+                                    enabled = !isSaving
                                 ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Quitar audio", tint = extraColors.audioBadge)
+                                    Icon(Icons.Rounded.Close, contentDescription = "Quitar pista MP3", tint = extraColors.audioBadge)
                                 }
                             }
                         }
                     } else {
                         OutlinedButton(
-                            onClick = { audioPicker.launch(arrayOf("audio/*")) },
+                            onClick = { mp3Picker.launch(arrayOf("audio/mpeg")) },
+                            enabled = !isSaving,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Subir audio (MP3, M4A, WAV)")
+                            Text("Subir pista (solo MP3)")
                         }
                     }
 
-                    // PDF attachment slot
-                    if (pdfPath != null) {
+                    if (shownPdfName != null) {
                         Surface(
                             color = extraColors.pdfBadgeBg,
                             shape = RoundedCornerShape(12.dp),
@@ -419,7 +425,7 @@ fun AddEditSongScreen(
                                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = extraColors.pdfBadge)
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = pdfDisplayName ?: "Partitura PDF",
+                                    text = shownPdfName,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = extraColors.pdfBadge,
                                     maxLines = 1,
@@ -428,13 +434,11 @@ fun AddEditSongScreen(
                                 )
                                 IconButton(
                                     onClick = {
-                                        val old = pdfPath
-                                        if (old != null && old != loadedOriginal?.pdfPath) {
-                                            viewModel.discardTempFile(old)
-                                        }
-                                        pdfPath = null
-                                        pdfDisplayName = null
-                                    }
+                                        pendingPdfUri = null
+                                        pendingPdfName = null
+                                        removeExistingPdf = true
+                                    },
+                                    enabled = !isSaving
                                 ) {
                                     Icon(Icons.Rounded.Close, contentDescription = "Quitar PDF", tint = extraColors.pdfBadge)
                                 }
@@ -443,6 +447,7 @@ fun AddEditSongScreen(
                     } else {
                         OutlinedButton(
                             onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                            enabled = !isSaving,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -456,6 +461,7 @@ fun AddEditSongScreen(
                         onClick = {
                             lyricsFilePicker.launch(arrayOf("text/plain", "application/octet-stream", "*/*"))
                         },
+                        enabled = !isSaving,
                         modifier = Modifier.align(Alignment.Start)
                     ) {
                         Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -465,7 +471,7 @@ fun AddEditSongScreen(
                 }
             }
 
-            // Section 2: Metadata
+            // Metadata card
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -520,10 +526,10 @@ fun AddEditSongScreen(
                                 value = category.label,
                                 onValueChange = {},
                                 readOnly = true,
-                                label = { Text("Momento / Categoría") },
+                                label = { Text("Categoría") },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
                                 modifier = Modifier
-                                    .menuAnchor()
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                                     .fillMaxWidth()
                             )
                             ExposedDropdownMenu(
@@ -578,7 +584,7 @@ fun AddEditSongScreen(
                 }
             }
 
-            // Section 3: Lyrics & Chords Editor + Live Preview
+            // Lyrics & Chords Editor + Preview
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

@@ -1,32 +1,25 @@
 package com.iglesia.cancionero
 
 import android.app.Application
-import com.iglesia.cancionero.data.db.CancioneroDatabase
-import com.iglesia.cancionero.data.media.LocalAudioPlayer
+import com.google.firebase.FirebaseApp
+import com.iglesia.cancionero.data.media.StreamAudioPlayer
 import com.iglesia.cancionero.data.preferences.AppPreferences
-import com.iglesia.cancionero.data.repository.SongRepository
-import com.iglesia.cancionero.data.storage.BackupManager
-import com.iglesia.cancionero.data.storage.FileStorageManager
+import com.iglesia.cancionero.data.remote.FirebaseRepository
 
 class CancioneroApp : Application() {
-    lateinit var database: CancioneroDatabase
-        private set
-    lateinit var fileStorage: FileStorageManager
-        private set
     lateinit var preferences: AppPreferences
         private set
-    lateinit var repository: SongRepository
+    lateinit var repository: FirebaseRepository
         private set
-    lateinit var audioPlayer: LocalAudioPlayer
+    lateinit var audioPlayer: StreamAudioPlayer
         private set
 
     override fun onCreate() {
         super.onCreate()
-        database = CancioneroDatabase.getInstance(this)
-        fileStorage = FileStorageManager(this)
+        // Initializes Firebase automatically when app/google-services.json is bundled.
+        runCatching { FirebaseApp.initializeApp(this) }
         preferences = AppPreferences(this)
-        val backupManager = BackupManager(this, database, fileStorage)
-        repository = SongRepository(database, fileStorage, backupManager)
-        audioPlayer = LocalAudioPlayer()
+        repository = FirebaseRepository(this)
+        audioPlayer = StreamAudioPlayer()
     }
 }
